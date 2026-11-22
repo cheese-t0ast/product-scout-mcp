@@ -1,0 +1,19 @@
+[project]
+name = "aliexpress-mcp"
+version = "0.1.0"
+description = "MCP server for searching AliExpress products via the official Affiliate API"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp[cli]>=2.0",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+aliexpress-mcp = "aliexpress_mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aliexpress_mcp"]

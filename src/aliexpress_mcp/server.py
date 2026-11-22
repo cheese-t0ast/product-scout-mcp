@@ -1,0 +1,135 @@
+"""MCP server exposing AliExpress product search tools."""
+
+from __future__ import annotations
+
+import os
+from typing import Literal
+
+from mcp.server.mcpserver import MCPServer
+
+from .client import AliExpressClient, AliExpressError, extract_products
+
+mcp = MCPServer("aliexpress")
+
+_client: AliExpressClient | None = None
+
+SortOrder = Literal[
+    "relevance", "price_asc", "price_desc", "orders_asc", "orders_desc"
+]
+_SORT_MAP = {
+    "price_asc": "SALE_PRICE_ASC",
+    "price_desc": "SALE_PRICE_DESC",
+    "orders_asc": "LAST_VOLUME_ASC",
+    "orders_desc": "LAST_VOLUME_DESC",
+}
+
+
+def client() -> AliExpressClient:
+    global _client
+    if _client is None:
+        _client = AliExpressClient()
+    return _client
+
+
+def _defaults() -> dict[str, str]:
+    return {
+        "target_currency": os.environ.get("ALIEXPRESS_CURRENCY", "AUD"),
+        "target_language": os.environ.get("ALIEXPRESS_LANGUAGE", "EN"),
+        "ship_to_country": os.environ.get("ALIEXPRESS_SHIP_TO", "AU"),
+    }
+
+
+@mcp.tool()
+def search_products(
+    keywords: str,
+    min_price: float | None = None,
+    max_price: float | None = None,
+    sort: SortOrder = "relevance",
+    page: int = 1,
+    page_size: int = 20,
+    max_delivery_days: int | None = None,
+    currency: str | None = None,
+    ship_to: str | None = None,
+) -> dict:
+    """Search AliExpress products by keyword.
+
+    Args:
+        keywords: What to search for, e.g. "PETG filament 1.75mm".
+        min_price / max_price: Price range in the target currency.
+        sort: relevance, price_asc, price_desc, orders_asc or orders_desc.
+        page: 1-based page number.
+        page_size: Results per page (1-50).
+        max_delivery_days: Only items that deliver within this many days (3, 5, 7 or 10).
+        currency: Price currency (default from ALIEXPRESS_CURRENCY, else AUD).
+        ship_to: Two-letter country code to ship to (default from ALIEXPRESS_SHIP_TO, else AU).
+    """
+    params = _defaults()
+    if currency:
+        params["target_currency"] = currency.upper()
+    if ship_to:
+        params["ship_to_country"] = ship_to.upper()
+    try:
+        result = client().call(
+            "aliexpress.affiliate.product.query",
+            keywords=keywords,
+            min_sale_price=min_price,
+            max_sale_price=max_price,
+            sort=_SORT_MAP.get(sort),
+            page_no=page,
+            page_size=max(1, min(page_size, 50)),
+            delivery_days=max_delivery_days,
+            **params,
+        )
+    except AliExpressError as e:
+        return {"error": str(e)}
+    return {
+        "total": result.get("total_record_count"),
+        "page": page,
+        "products": extract_products(result),
+    }
+
+
+@mcp.tool()
+def get_product_details(product_ids: list[str], currency: str | None = None, ship_to: str | None = None) -> dict:
+    """Get full details for up to 50 AliExpress product IDs (from search results or product URLs)."""
+    params = _defaults()
+    if currency:
+        params["target_currency"] = currency.upper()
+    if ship_to:
+        params["country"] = ship_to.upper()
+    else:
+        params["country"] = params["ship_to_country"]
+    params.pop("ship_to_country")
+    try:
+        result = client().call(
+            "aliexpress.affiliate.productdetail.get",
+            product_ids=product_ids[:50],
+            **params,
+        )
+    except AliExpressError as e:
+        return {"error": str(e)}
+    return {"products": extract_products(result)}
+
+
+@mcp.tool()
+def hot_products(keywords: str | None = None, page: int = 1, page_size: int = 20) -> dict:
+    """List currently trending / high-commission AliExpress products, optionally filtered by keyword."""
+    try:
+        result = client().call(
+            "aliexpress.affiliate.hotproduct.query",
+            keywords=keywords,
+            page_no=page,
+            page_size=max(1, min(page_size, 50)),
+            **_defaults(),
+        )
+    except AliExpressError as e:
+        return {"error": str(e)}
+    return {"total": result.get("total_record_count"), "products": extract_products(result)}
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()
