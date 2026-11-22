@@ -1,4 +1,4 @@
-# aliexpress-mcp
+# product-scout-mcp
 
 An MCP server that lets Claude search AliExpress using the official Affiliate API.
 
