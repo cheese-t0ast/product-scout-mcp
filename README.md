@@ -34,9 +34,11 @@ Each result has: title, price, original price, discount, rating %, recent sales,
 | `ALIEXPRESS_SHIP_TO` | `AU` |
 | `ALIEXPRESS_LANGUAGE` | `EN` |
 
-## Not yet checked against the live API
+## Notes from testing against the live API
 
-- The request signing (HMAC-SHA256, IOP style) and response parsing follow the API's documented
-  format but have not been run with real credentials.
-- The unit for `min_price` / `max_price` is unconfirmed. If price filters return odd results,
-  AliExpress may expect cents. Adjust in `server.py`.
+- `min_price` / `max_price` are in normal currency units; the server converts them to cents,
+  which is what the API expects.
+- The API only returns products that can be promoted through the affiliate program, so not every
+  AliExpress listing appears.
+- `price_asc` / `orders_desc` sorting is only approximate on AliExpress's side.
+- `hot_products` needs extra API permission; apps still in "Test" status get `InsufficientPermission`.

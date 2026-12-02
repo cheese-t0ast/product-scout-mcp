@@ -31,6 +31,20 @@ def client() -> AliExpressClient:
     return _client
 
 
+def _cents(amount: float | None) -> int | None:
+    return None if amount is None else int(round(amount * 100))
+
+
+def _error(e: AliExpressError) -> dict:
+    msg = str(e)
+    if "405" in msg and "empty" in msg.lower():
+        return {"total": 0, "products": []}
+    if "InsufficientPermission" in msg:
+        return {"error": "This AliExpress app doesn't have permission for this API yet "
+                         "(apps in Test status can't use it). " + msg}
+    return {"error": msg}
+
+
 def _defaults() -> dict[str, str]:
     return {
         "target_currency": os.environ.get("ALIEXPRESS_CURRENCY", "AUD"),
@@ -72,8 +86,9 @@ def search_products(
         result = client().call(
             "aliexpress.affiliate.product.query",
             keywords=keywords,
-            min_sale_price=min_price,
-            max_sale_price=max_price,
+            # The API takes prices in cents of the target currency.
+            min_sale_price=_cents(min_price),
+            max_sale_price=_cents(max_price),
             sort=_SORT_MAP.get(sort),
             page_no=page,
             page_size=max(1, min(page_size, 50)),
@@ -81,7 +96,7 @@ def search_products(
             **params,
         )
     except AliExpressError as e:
-        return {"error": str(e)}
+        return _error(e)
     return {
         "total": result.get("total_record_count"),
         "page": page,
@@ -107,7 +122,7 @@ def get_product_details(product_ids: list[str], currency: str | None = None, shi
             **params,
         )
     except AliExpressError as e:
-        return {"error": str(e)}
+        return _error(e)
     return {"products": extract_products(result)}
 
 
@@ -123,7 +138,7 @@ def hot_products(keywords: str | None = None, page: int = 1, page_size: int = 20
             **_defaults(),
         )
     except AliExpressError as e:
-        return {"error": str(e)}
+        return _error(e)
     return {"total": result.get("total_record_count"), "products": extract_products(result)}
 
 
