@@ -1,0 +1,12 @@
+name = "product-scout-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[vars]
+CURRENCY = "AUD"
+SHIP_TO = "AU"
+LANGUAGE = "EN"
+
+# Secrets (set with `npx wrangler secret put <NAME>`, never committed):
+#   ALIEXPRESS_APP_KEY, ALIEXPRESS_APP_SECRET, ACCESS_TOKEN
+#   optional: ALIEXPRESS_TRACKING_ID

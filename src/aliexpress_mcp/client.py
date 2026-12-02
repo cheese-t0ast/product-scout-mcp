@@ -22,6 +22,22 @@ class AliExpressError(RuntimeError):
     pass
 
 
+def _env(name: str) -> str:
+    """Read a setting from the process environment, falling back to the Windows
+    user environment (HKCU\\Environment). Apps started before the variable was
+    set don't pass it on to child processes."""
+    value = os.environ.get(name, "")
+    if not value and os.name == "nt":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+                value = str(winreg.QueryValueEx(key, name)[0])
+        except OSError:
+            value = ""
+    return value
+
+
 def sign(params: dict[str, str], secret: str) -> str:
     payload = "".join(f"{k}{params[k]}" for k in sorted(params))
     return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest().upper()
@@ -34,9 +50,9 @@ class AliExpressClient:
         app_secret: str | None = None,
         tracking_id: str | None = None,
     ) -> None:
-        self.app_key = app_key or os.environ.get("ALIEXPRESS_APP_KEY", "")
-        self.app_secret = app_secret or os.environ.get("ALIEXPRESS_APP_SECRET", "")
-        self.tracking_id = tracking_id or os.environ.get("ALIEXPRESS_TRACKING_ID", "")
+        self.app_key = app_key or _env("ALIEXPRESS_APP_KEY")
+        self.app_secret = app_secret or _env("ALIEXPRESS_APP_SECRET")
+        self.tracking_id = tracking_id or _env("ALIEXPRESS_TRACKING_ID")
         if not self.app_key or not self.app_secret:
             raise AliExpressError(
                 "Missing credentials: set ALIEXPRESS_APP_KEY and ALIEXPRESS_APP_SECRET "
