@@ -126,20 +126,59 @@ def get_product_details(product_ids: list[str], currency: str | None = None, shi
     return {"products": extract_products(result)}
 
 
+HOT_SCAN_PAGES = 5  # pages of 50 scanned when filtering trending products by keyword
+
+
+def _matches(title: str | None, words: list[str]) -> bool:
+    t = (title or "").lower()
+    return all(w in t for w in words)
+
+
 @mcp.tool()
 def hot_products(keywords: str | None = None, page: int = 1, page_size: int = 20) -> dict:
-    """List currently trending / high-commission AliExpress products, optionally filtered by keyword."""
-    try:
-        result = client().call(
-            "aliexpress.affiliate.hotproduct.query",
-            keywords=keywords,
-            page_no=page,
-            page_size=max(1, min(page_size, 50)),
-            **_defaults(),
-        )
-    except AliExpressError as e:
-        return _error(e)
-    return {"total": result.get("total_record_count"), "products": extract_products(result)}
+    """List currently trending AliExpress products.
+
+    AliExpress mostly ignores the keyword for trending products, so when keywords
+    are given this scans up to 250 trending items and keeps only those whose title
+    contains every keyword word. For a targeted best-seller search, use
+    search_products with sort="orders_desc" instead.
+    """
+    size = max(1, min(page_size, 50))
+    words = [w for w in (keywords or "").lower().split() if w]
+    if not words:
+        try:
+            result = client().call(
+                "aliexpress.affiliate.hotproduct.query", page_no=page, page_size=size, **_defaults()
+            )
+        except AliExpressError as e:
+            return _error(e)
+        return {"total": result.get("total_record_count"), "products": extract_products(result)}
+
+    matched: list[dict] = []
+    scanned = 0
+    for p in range(1, HOT_SCAN_PAGES + 1):
+        try:
+            result = client().call(
+                "aliexpress.affiliate.hotproduct.query",
+                keywords=keywords, page_no=p, page_size=50, **_defaults(),
+            )
+        except AliExpressError as e:
+            if matched or scanned:
+                break
+            return _error(e)
+        batch = extract_products(result)
+        scanned += len(batch)
+        matched += [x for x in batch if _matches(x["title"], words)]
+        if len(batch) < 50:
+            break
+    start = (max(1, page) - 1) * size
+    return {
+        "matched": len(matched),
+        "scanned": scanned,
+        "products": matched[start:start + size],
+        "note": "Trending items filtered by title keywords. Few or no matches? "
+                "Try search_products with sort='orders_desc'.",
+    }
 
 
 def main() -> None:

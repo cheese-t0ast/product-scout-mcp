@@ -41,4 +41,5 @@ Each result has: title, price, original price, discount, rating %, recent sales,
 - The API only returns products that can be promoted through the affiliate program, so not every
   AliExpress listing appears.
 - `price_asc` / `orders_desc` sorting is only approximate on AliExpress's side.
-- `hot_products` needs extra API permission; apps still in "Test" status get `InsufficientPermission`.
+- `hot_products` needs the Advanced API permission group. AliExpress mostly ignores its keyword, so
+  with keywords the tool scans up to 250 trending items and keeps titles containing every keyword word.

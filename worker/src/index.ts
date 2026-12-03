@@ -15,7 +15,8 @@ interface Env {
 }
 
 const GATEWAY = "https://api-sg.aliexpress.com/sync";
-const SERVER_INFO = { name: "product-scout", version: "0.2.0" };
+const SERVER_INFO = { name: "product-scout", version: "0.3.0" };
+const HOT_SCAN_PAGES = 5; // pages of 50 scanned when filtering trending products by keyword
 const SORT_MAP: Record<string, string> = {
   price_asc: "SALE_PRICE_ASC",
   price_desc: "SALE_PRICE_DESC",
@@ -64,7 +65,7 @@ const TOOLS = [
   {
     name: "hot_products",
     description:
-      "List trending AliExpress products, optionally filtered by keyword. Needs the Advanced API permission on the AliExpress app.",
+      "List trending AliExpress products. With keywords, scans up to 250 trending items and keeps those whose title contains every keyword word (AliExpress itself mostly ignores the keyword here). For targeted best-sellers use search_products with sort=orders_desc.",
     inputSchema: {
       type: "object",
       properties: {
@@ -188,15 +189,38 @@ async function runTool(env: Env, name: string, a: any): Promise<unknown> {
       return { products: products(r) };
     }
     if (name === "hot_products") {
-      const r = await callApi(env, "aliexpress.affiliate.hotproduct.query", {
-        keywords: a.keywords,
-        page_no: Number(a.page ?? 1),
-        page_size: clampSize(a.page_size),
-        target_currency: currency,
-        target_language: language,
-        ship_to_country: shipTo,
-      });
-      return { total: r.total_record_count, products: products(r) };
+      const base = { target_currency: currency, target_language: language, ship_to_country: shipTo };
+      const size = clampSize(a.page_size);
+      const page = Math.max(1, Number(a.page ?? 1));
+      const words = String(a.keywords ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length === 0) {
+        const r = await callApi(env, "aliexpress.affiliate.hotproduct.query", { ...base, page_no: page, page_size: size });
+        return { total: r.total_record_count, products: products(r) };
+      }
+      // AliExpress mostly ignores the keyword for trending items, so scan up to
+      // 250 and keep those whose title contains every keyword word.
+      const matched: any[] = [];
+      let scanned = 0;
+      for (let p = 1; p <= HOT_SCAN_PAGES; p++) {
+        let batch: any[];
+        try {
+          batch = products(await callApi(env, "aliexpress.affiliate.hotproduct.query", {
+            ...base, keywords: a.keywords, page_no: p, page_size: 50,
+          }));
+        } catch (e) {
+          if (scanned) break;
+          throw e;
+        }
+        scanned += batch.length;
+        matched.push(...batch.filter((x) => words.every((w) => String(x.title ?? "").toLowerCase().includes(w))));
+        if (batch.length < 50) break;
+      }
+      return {
+        matched: matched.length,
+        scanned,
+        products: matched.slice((page - 1) * size, page * size),
+        note: "Trending items filtered by title keywords. Few or no matches? Try search_products with sort='orders_desc'.",
+      };
     }
     return { error: `Unknown tool: ${name}` };
   } catch (e) {
