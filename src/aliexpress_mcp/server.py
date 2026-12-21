@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -124,6 +126,93 @@ def get_product_details(product_ids: list[str], currency: str | None = None, shi
     except AliExpressError as e:
         return _error(e)
     return {"products": extract_products(result)}
+
+
+def _product_id(value: str) -> str:
+    """Accept a bare ID or an AliExpress product URL (…/item/1005….html)."""
+    m = re.search(r"(\d{10,})", str(value))
+    return m.group(1) if m else str(value).strip()
+
+
+def _unwrap_sku_result(data: dict) -> dict:
+    # The SKU API nests its payload as result -> (result ->) ae_item_info / ae_item_sku_info.
+    while isinstance(data, dict) and "ae_item_info" not in data and isinstance(data.get("result"), dict):
+        data = data["result"]
+    return data
+
+
+def _variant(s: dict) -> dict:
+    try:
+        props = {k: v for d in json.loads(s.get("sku_properties") or "[]") for k, v in d.items()}
+    except (ValueError, TypeError, AttributeError):
+        props = {}
+    return {
+        "sku_id": str(s.get("sku_id")),
+        "options": props or {"color": s.get("color")},
+        "price": s.get("sale_price_with_tax"),
+        "original_price": s.get("price_with_tax"),
+        "discount_pct": s.get("discount_rate"),
+        "currency": s.get("currency"),
+        "shipping_fee": s.get("shipping_fees"),
+        "delivery_days": f"{s.get('min_delivery_days')}-{s.get('max_delivery_days')}"
+        if s.get("min_delivery_days") else s.get("delivery_days"),
+        "ships_from": s.get("ship_from_country"),
+        "image": s.get("sku_image_link"),
+        "url": s.get("link"),
+    }
+
+
+@mcp.tool()
+def get_product_variants(product_id: str, currency: str | None = None, ship_to: str | None = None) -> dict:
+    """List every variant (SKU) of one AliExpress product — colour, size, bundle etc. —
+    with its own price incl. tax, shipping fee, delivery time and buy link.
+
+    Args:
+        product_id: Product ID from search results, or an AliExpress product URL.
+        currency: Price currency (default AUD).
+        ship_to: Two-letter country code to ship to (default AU).
+    """
+    params = _defaults()
+    if currency:
+        params["target_currency"] = currency.upper()
+    if ship_to:
+        params["ship_to_country"] = ship_to.upper()
+    try:
+        raw = client().call(
+            "aliexpress.affiliate.product.sku.detail.get",
+            product_id=_product_id(product_id), need_deliver_info="Yes", **params,
+        )
+    except AliExpressError as e:
+        return _error(e)
+    data = _unwrap_sku_result(raw)
+    info = data.get("ae_item_info") or {}
+    skus = (data.get("ae_item_sku_info") or {}).get("traffic_sku_info_list") or []
+    if isinstance(skus, dict):
+        skus = [skus]
+    variants = [_variant(s) for s in skus]
+
+    def _price(v: dict) -> float:
+        try:
+            return float(v["price"])
+        except (TypeError, ValueError):
+            return float("inf")
+
+    variants.sort(key=_price)
+    return {
+        "product": {
+            "id": info.get("product_id"),
+            "title": info.get("en_title") or info.get("title"),
+            "store": info.get("store_name"),
+            "brand": info.get("brand"),
+            "condition": info.get("condition"),
+            "rating": info.get("product_score"),
+            "reviews": info.get("review_number"),
+            "category": info.get("display_category_name_l3") or info.get("display_category_name_l2"),
+            "image": info.get("image_link"),
+        },
+        "variant_count": len(variants),
+        "variants": variants,
+    }
 
 
 HOT_SCAN_PAGES = 5  # pages of 50 scanned when filtering trending products by keyword

@@ -8,6 +8,7 @@ An MCP server that lets Claude search AliExpress using the official Affiliate AP
 | --- | --- |
 | `search_products` | Keyword search with price range, sort (price / orders), delivery-days filter, currency and ship-to country |
 | `get_product_details` | Full details for up to 50 product IDs |
+| `get_product_variants` | Every variant (SKU) of one product with its own price, shipping fee, delivery days and link (needs the SKU Dimension API permission) |
 | `hot_products` | Trending / high-commission products, optionally filtered by keyword |
 
 Each result has: title, price, original price, discount, rating %, recent sales, shop, category, link and image.

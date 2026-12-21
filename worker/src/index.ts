@@ -15,7 +15,7 @@ interface Env {
 }
 
 const GATEWAY = "https://api-sg.aliexpress.com/sync";
-const SERVER_INFO = { name: "product-scout", version: "0.3.0" };
+const SERVER_INFO = { name: "product-scout", version: "0.4.0" };
 const HOT_SCAN_PAGES = 5; // pages of 50 scanned when filtering trending products by keyword
 const SORT_MAP: Record<string, string> = {
   price_asc: "SALE_PRICE_ASC",
@@ -60,6 +60,20 @@ const TOOLS = [
         ship_to: { type: "string" },
       },
       required: ["product_ids"],
+    },
+  },
+  {
+    name: "get_product_variants",
+    description:
+      "List every variant (SKU) of one AliExpress product (colour, size, bundle etc.) with its own price incl. tax, shipping fee, delivery time and buy link, cheapest first.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        product_id: { type: "string", description: "Product ID from search results, or an AliExpress product URL." },
+        currency: { type: "string", description: "Price currency, default AUD." },
+        ship_to: { type: "string", description: "Two-letter ship-to country code, default AU." },
+      },
+      required: ["product_id"],
     },
   },
   {
@@ -110,7 +124,8 @@ async function callApi(env: Env, method: string, biz: Record<string, unknown>): 
     body: new URLSearchParams(params),
   });
   if (!resp.ok) throw new ApiError(`HTTP ${resp.status} from AliExpress`);
-  const data: any = await resp.json();
+  // SKU IDs exceed JavaScript's safe integer range; quote them before parsing.
+  const data: any = JSON.parse((await resp.text()).replace(/"sku_id":\s*(\d+)/g, '"sku_id":"$1"'));
   if (data.error_response) {
     const e = data.error_response;
     throw new ApiError(`${e.code}: ${e.msg}${e.sub_msg ? ` (${e.sub_msg})` : ""}`);
@@ -187,6 +202,54 @@ async function runTool(env: Env, name: string, a: any): Promise<unknown> {
         country: shipTo,
       });
       return { products: products(r) };
+    }
+    if (name === "get_product_variants") {
+      const id = String(a.product_id ?? "").match(/\d{10,}/)?.[0] ?? String(a.product_id ?? "").trim();
+      let r = await callApi(env, "aliexpress.affiliate.product.sku.detail.get", {
+        product_id: id, need_deliver_info: "Yes",
+        target_currency: currency, target_language: language, ship_to_country: shipTo,
+      });
+      while (r && typeof r === "object" && !r.ae_item_info && r.result && typeof r.result === "object") r = r.result;
+      const info = r?.ae_item_info ?? {};
+      let skus = r?.ae_item_sku_info?.traffic_sku_info_list ?? [];
+      if (!Array.isArray(skus)) skus = [skus];
+      const variants = skus.map((s: any) => {
+        let options: Record<string, string> = {};
+        try {
+          for (const d of JSON.parse(s.sku_properties ?? "[]")) Object.assign(options, d);
+        } catch { /* keep empty */ }
+        if (Object.keys(options).length === 0 && s.color) options = { color: s.color };
+        return {
+          sku_id: String(s.sku_id),
+          options,
+          price: s.sale_price_with_tax,
+          original_price: s.price_with_tax,
+          discount_pct: s.discount_rate,
+          currency: s.currency,
+          shipping_fee: s.shipping_fees,
+          delivery_days: s.min_delivery_days ? `${s.min_delivery_days}-${s.max_delivery_days}` : s.delivery_days,
+          ships_from: s.ship_from_country,
+          image: s.sku_image_link,
+          url: s.link,
+        };
+      });
+      const num = (v: any) => (Number.isFinite(Number(v.price)) ? Number(v.price) : Infinity);
+      variants.sort((x: any, y: any) => num(x) - num(y));
+      return {
+        product: {
+          id: info.product_id,
+          title: info.en_title ?? info.title,
+          store: info.store_name,
+          brand: info.brand,
+          condition: info.condition,
+          rating: info.product_score,
+          reviews: info.review_number,
+          category: info.display_category_name_l3 ?? info.display_category_name_l2,
+          image: info.image_link,
+        },
+        variant_count: variants.length,
+        variants,
+      };
     }
     if (name === "hot_products") {
       const base = { target_currency: currency, target_language: language, ship_to_country: shipTo };
